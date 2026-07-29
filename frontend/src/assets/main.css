@@ -1,0 +1,38 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html {
+  font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+}
+
+body {
+  background-color: #fbfaf8;
+  background-image:
+    radial-gradient(circle at 15% 0%, rgba(200, 134, 42, 0.07) 0%, transparent 45%),
+    radial-gradient(circle at 100% 20%, rgba(200, 134, 42, 0.05) 0%, transparent 40%),
+    linear-gradient(rgba(15, 23, 42, 0.028) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(15, 23, 42, 0.028) 1px, transparent 1px);
+  background-size: auto, auto, 44px 44px, 44px 44px;
+  background-attachment: fixed;
+}
+
+::selection {
+  background: rgba(200, 134, 42, 0.25);
+  color: #3d2609;
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-thumb {
+  background: #e2ddd4;
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #cfc7b8;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}

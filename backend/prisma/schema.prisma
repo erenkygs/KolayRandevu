@@ -1,0 +1,229 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------------------------------------------------------------------------
+// Enums
+// ---------------------------------------------------------------------------
+
+enum UserRole {
+  OWNER
+  STAFF
+}
+
+enum AppointmentStatus {
+  PENDING
+  CONFIRMED
+  CANCELLED
+  COMPLETED
+  NO_SHOW
+}
+
+enum CustomerPackageStatus {
+  ACTIVE
+  EXPIRED
+  COMPLETED
+}
+
+// ---------------------------------------------------------------------------
+// Tenant root: a single barber shop / hair salon / beauty salon
+// ---------------------------------------------------------------------------
+
+model Business {
+  id        String   @id @default(uuid())
+  name      String
+  slug      String   @unique
+  phone     String?
+  address   String?
+  timezone  String   @default("Europe/Istanbul")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  users            User[]
+  staff            Staff[]
+  services         Service[]
+  customers        Customer[]
+  appointments     Appointment[]
+  workingHours     WorkingHours[]
+  servicePackages  ServicePackage[]
+  customerPackages CustomerPackage[]
+
+  @@map("businesses")
+}
+
+// A login account. OWNER manages the business; STAFF accounts may optionally
+// be linked to a Staff (berber) profile so they can see their own agenda.
+model User {
+  id           String   @id @default(uuid())
+  businessId   String
+  business     Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  email        String   @unique
+  passwordHash String
+  name         String
+  role         UserRole @default(OWNER)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  staff Staff?
+
+  @@index([businessId])
+  @@map("users")
+}
+
+// A staff member / berber who performs services and has their own schedule.
+model Staff {
+  id         String   @id @default(uuid())
+  businessId String
+  business   Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  userId     String?  @unique
+  user       User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  name       String
+  phone      String?
+  avatarUrl  String?
+  active     Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  services     Service[]      @relation("StaffServices")
+  appointments Appointment[]
+  workingHours WorkingHours[]
+
+  @@index([businessId])
+  @@map("staff")
+}
+
+// A bookable service, e.g. "Saç Kesimi", "Sakal Tıraşı".
+model Service {
+  id              String   @id @default(uuid())
+  businessId      String
+  business        Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  name            String
+  description     String?
+  durationMinutes Int
+  price           Decimal  @db.Decimal(10, 2)
+  active          Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  staff        Staff[]          @relation("StaffServices")
+  appointments Appointment[]
+  packages     ServicePackage[]
+
+  @@index([businessId])
+  @@map("services")
+}
+
+// Recurring weekly availability, either for the whole business or a specific
+// staff member (staffId null = default business hours).
+model WorkingHours {
+  id         String   @id @default(uuid())
+  businessId String
+  business   Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  staffId    String?
+  staff      Staff?   @relation(fields: [staffId], references: [id], onDelete: Cascade)
+  dayOfWeek  Int // 0 = Sunday ... 6 = Saturday
+  startTime  String // "09:00"
+  endTime    String // "18:00"
+
+  @@index([businessId])
+  @@index([staffId])
+  @@map("working_hours")
+}
+
+// End customer of a business (not a login account).
+model Customer {
+  id            String   @id @default(uuid())
+  businessId    String
+  business      Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  name          String
+  phone         String
+  email         String?
+  notes         String?
+  loyaltyPoints Int      @default(0)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  appointments Appointment[]
+  packages     CustomerPackage[]
+
+  @@unique([businessId, phone])
+  @@index([businessId])
+  @@map("customers")
+}
+
+// A sellable package template, e.g. "10 Seans Saç Kesimi Paketi".
+model ServicePackage {
+  id            String   @id @default(uuid())
+  businessId    String
+  business      Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  serviceId     String
+  service       Service  @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+  name          String
+  totalSessions Int
+  price         Decimal  @db.Decimal(10, 2)
+  validityDays  Int?
+  active        Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  customerPackages CustomerPackage[]
+
+  @@index([businessId])
+  @@map("service_packages")
+}
+
+// A package a customer has actually purchased. Fields are snapshotted from
+// ServicePackage at purchase time so later template edits don't rewrite history.
+model CustomerPackage {
+  id                String                @id @default(uuid())
+  businessId        String
+  business          Business              @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  customerId        String
+  customer          Customer              @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  packageId         String
+  package           ServicePackage        @relation(fields: [packageId], references: [id], onDelete: Restrict)
+  serviceId         String
+  packageName       String
+  totalSessions     Int
+  remainingSessions Int
+  price             Decimal               @db.Decimal(10, 2)
+  status            CustomerPackageStatus @default(ACTIVE)
+  purchasedAt       DateTime              @default(now())
+  expiresAt         DateTime?
+
+  appointments Appointment[]
+
+  @@index([businessId])
+  @@index([customerId])
+  @@map("customer_packages")
+}
+
+model Appointment {
+  id                String            @id @default(uuid())
+  businessId        String
+  business          Business          @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  staffId           String
+  staff             Staff             @relation(fields: [staffId], references: [id], onDelete: Restrict)
+  serviceId         String
+  service           Service           @relation(fields: [serviceId], references: [id], onDelete: Restrict)
+  customerId        String
+  customer          Customer          @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  customerPackageId String?
+  customerPackage   CustomerPackage?  @relation(fields: [customerPackageId], references: [id], onDelete: SetNull)
+  startTime         DateTime
+  endTime           DateTime
+  status            AppointmentStatus @default(PENDING)
+  notes             String?
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+
+  @@index([businessId])
+  @@index([staffId, startTime])
+  @@index([customerPackageId])
+  @@map("appointments")
+}
