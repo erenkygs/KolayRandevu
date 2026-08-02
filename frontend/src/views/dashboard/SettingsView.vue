@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, reactive } from "vue";
+import { ref, onMounted, reactive, computed } from "vue";
 import { api } from "@/lib/api";
 import { useAuthStore } from "@/stores/auth";
 import type { WorkingHours } from "@/types";
@@ -10,9 +10,12 @@ const auth = useAuthStore();
 const loading = ref(true);
 const savingBusiness = ref(false);
 const savingHours = ref(false);
+const savingProfile = ref(false);
 const businessError = ref("");
 const hoursError = ref("");
+const profileError = ref("");
 const hoursSaved = ref(false);
+const profileSaved = ref(false);
 const copied = ref(false);
 
 const businessForm = reactive({
@@ -20,6 +23,34 @@ const businessForm = reactive({
   phone: "",
   address: "",
 });
+
+const profileForm = reactive({
+  name: auth.user?.name ?? "",
+  email: auth.user?.email ?? "",
+  currentPassword: "",
+});
+
+const emailChanged = computed(() => profileForm.email.trim().toLowerCase() !== (auth.user?.email ?? "").toLowerCase());
+
+async function saveProfile() {
+  profileError.value = "";
+  profileSaved.value = false;
+  savingProfile.value = true;
+  try {
+    await auth.updateProfile({
+      name: profileForm.name,
+      email: emailChanged.value ? profileForm.email : undefined,
+      currentPassword: emailChanged.value ? profileForm.currentPassword : undefined,
+    });
+    profileForm.currentPassword = "";
+    profileSaved.value = true;
+    setTimeout(() => (profileSaved.value = false), 2500);
+  } catch (err: any) {
+    profileError.value = err?.response?.data?.message ?? "Bilgileriniz güncellenemedi.";
+  } finally {
+    savingProfile.value = false;
+  }
+}
 
 const dayNames = ["Pazar", "Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi"];
 
@@ -33,6 +64,14 @@ const hoursForm = ref(
 );
 
 const publicUrl = ref("");
+const origin = window.location.origin;
+const slugForm = ref("");
+const originalSlug = ref("");
+const savingSlug = ref(false);
+const slugError = ref("");
+const slugSaved = ref(false);
+
+const slugChanged = computed(() => slugForm.value.trim().toLowerCase() !== originalSlug.value);
 
 async function fetchBusiness() {
   loading.value = true;
@@ -40,7 +79,9 @@ async function fetchBusiness() {
   businessForm.name = data.name;
   businessForm.phone = data.phone ?? "";
   businessForm.address = data.address ?? "";
-  publicUrl.value = `${window.location.origin}/b/${data.slug}`;
+  publicUrl.value = `${origin}/b/${data.slug}`;
+  slugForm.value = data.slug;
+  originalSlug.value = data.slug;
 
   const { data: hours } = await api.get<WorkingHours[]>("/business/working-hours");
   hoursForm.value = dayNames.map((_, dayOfWeek) => {
@@ -91,6 +132,25 @@ async function saveHours() {
   }
 }
 
+async function saveSlug() {
+  slugError.value = "";
+  slugSaved.value = false;
+  savingSlug.value = true;
+  try {
+    const slug = slugForm.value.trim().toLowerCase();
+    await api.patch("/business", { slug });
+    originalSlug.value = slug;
+    slugForm.value = slug;
+    publicUrl.value = `${origin}/b/${slug}`;
+    slugSaved.value = true;
+    setTimeout(() => (slugSaved.value = false), 2500);
+  } catch (err: any) {
+    slugError.value = err?.response?.data?.message ?? "Adres kaydedilemedi.";
+  } finally {
+    savingSlug.value = false;
+  }
+}
+
 function copyPublicUrl() {
   navigator.clipboard.writeText(publicUrl.value);
   copied.value = true;
@@ -115,8 +175,34 @@ onMounted(fetchBusiness);
         <h2 class="relative text-sm font-semibold flex items-center gap-2 mb-3">
           <Icon name="link" :size="16" /> Halka açık randevu sayfası
         </h2>
-        <div class="relative flex items-center gap-2">
-          <input readonly :value="publicUrl" class="flex-1 rounded-lg border border-white/25 bg-white/10 px-3.5 py-2.5 text-sm text-white placeholder-white/70 focus:outline-none" />
+        <div v-if="auth.isOwner" class="relative flex flex-wrap items-center gap-2">
+          <div class="flex items-center flex-1 min-w-[14rem] rounded-lg border border-white/25 bg-white/10 overflow-hidden">
+            <span class="pl-3.5 py-2.5 text-sm text-white/60 whitespace-nowrap select-none">{{ origin }}/b/</span>
+            <input
+              v-model="slugForm"
+              class="flex-1 min-w-0 bg-transparent py-2.5 pr-3 text-sm text-white placeholder-white/50 focus:outline-none"
+            />
+          </div>
+          <button
+            v-if="slugChanged"
+            type="button"
+            :disabled="savingSlug"
+            class="inline-flex items-center gap-1.5 rounded-lg bg-white text-gold-800 text-sm font-semibold px-4 py-2.5 hover:bg-gold-50 transition-colors shrink-0 disabled:opacity-60"
+            @click="saveSlug"
+          >
+            {{ savingSlug ? "Kaydediliyor..." : "Kaydet" }}
+          </button>
+          <button
+            type="button"
+            class="inline-flex items-center gap-1.5 rounded-lg bg-white/15 text-white text-sm font-semibold px-4 py-2.5 hover:bg-white/25 transition-colors shrink-0"
+            @click="copyPublicUrl"
+          >
+            <Icon :name="copied ? 'check-circle' : 'link'" :size="14" />
+            {{ copied ? "Kopyalandı" : "Kopyala" }}
+          </button>
+        </div>
+        <div v-else class="relative flex items-center gap-2">
+          <input readonly :value="publicUrl" class="flex-1 rounded-lg border border-white/25 bg-white/10 px-3.5 py-2.5 text-sm text-white focus:outline-none" />
           <button
             type="button"
             class="inline-flex items-center gap-1.5 rounded-lg bg-white text-gold-800 text-sm font-semibold px-4 py-2.5 hover:bg-gold-50 transition-colors shrink-0"
@@ -126,7 +212,57 @@ onMounted(fetchBusiness);
             {{ copied ? "Kopyalandı" : "Kopyala" }}
           </button>
         </div>
+        <p v-if="slugError" class="relative text-xs text-rose-100 mt-2">{{ slugError }}</p>
+        <p v-if="slugSaved" class="relative text-xs text-white/90 mt-2 flex items-center gap-1"><Icon name="check-circle" :size="12" /> Adres güncellendi.</p>
+        <p v-if="auth.isOwner" class="relative text-xs text-white/60 mt-2">Adresi değiştirirseniz daha önce paylaştığınız eski link artık çalışmaz.</p>
       </section>
+
+      <form class="bg-white border border-gray-200 rounded-2xl p-6 space-y-4 shadow-soft" @submit.prevent="saveProfile">
+        <h2 class="text-sm font-semibold text-gray-900 flex items-center gap-2">
+          <Icon name="users" :size="16" class="text-gold-600" /> Hesabım
+        </h2>
+        <div>
+          <label class="block text-sm font-medium text-gray-700 mb-1.5">Ad soyad</label>
+          <input v-model="profileForm.name" required class="w-full rounded-lg border border-gray-300 px-3.5 py-2.5 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-gold-400/60 focus:border-gold-400 transition-shadow" />
+        </div>
+        <div>
+          <label class="block text-sm font-medium text-gray-700 mb-1.5">E-posta</label>
+          <input
+            v-model="profileForm.email"
+            type="email"
+            required
+            class="w-full rounded-lg border border-gray-300 px-3.5 py-2.5 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-gold-400/60 focus:border-gold-400 transition-shadow"
+          />
+          <p class="text-xs text-gray-400 mt-1">Bu adres giriş yaparken kullanılır.</p>
+        </div>
+        <Transition
+          enter-active-class="transition ease-out duration-150"
+          enter-from-class="opacity-0 -translate-y-1"
+          enter-to-class="opacity-100 translate-y-0"
+        >
+          <div v-if="emailChanged">
+            <label class="block text-sm font-medium text-gray-700 mb-1.5 flex items-center gap-1">
+              <Icon name="lock" :size="13" /> Mevcut şifreniz
+            </label>
+            <input
+              v-model="profileForm.currentPassword"
+              type="password"
+              required
+              placeholder="E-postayı değiştirmek için şifrenizi girin"
+              class="w-full rounded-lg border border-gray-300 px-3.5 py-2.5 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-gold-400/60 focus:border-gold-400 transition-shadow"
+            />
+          </div>
+        </Transition>
+        <p v-if="profileError" class="text-sm text-rose-600">{{ profileError }}</p>
+        <p v-if="profileSaved" class="text-sm text-emerald-600 flex items-center gap-1"><Icon name="check-circle" :size="14" /> Bilgileriniz güncellendi.</p>
+        <button
+          type="submit"
+          :disabled="savingProfile"
+          class="rounded-lg bg-gradient-to-r from-gold-500 to-gold-600 text-white text-sm font-semibold px-5 py-2.5 shadow-glow hover:shadow-glow-lg transition-shadow disabled:opacity-60"
+        >
+          {{ savingProfile ? "Kaydediliyor..." : "Kaydet" }}
+        </button>
+      </form>
 
       <form class="bg-white border border-gray-200 rounded-2xl p-6 space-y-4 shadow-soft" @submit.prevent="saveBusiness">
         <h2 class="text-sm font-semibold text-gray-900 flex items-center gap-2">

@@ -2,21 +2,26 @@
 import { ref, onMounted, reactive, computed, watch } from "vue";
 import { api } from "@/lib/api";
 import { toLocalDateString, parseLocalDate, todayLocalDateString } from "@/lib/date";
-import type { Appointment, Staff, Service, Customer, AppointmentStatus } from "@/types";
+import type { Appointment, Staff, Service, Customer, AppointmentStatus, WorkingHours } from "@/types";
 import { useAuthStore } from "@/stores/auth";
 import Icon from "@/components/ui/Icon.vue";
 import PageHeader from "@/components/ui/PageHeader.vue";
 import EmptyState from "@/components/ui/EmptyState.vue";
 import SkeletonList from "@/components/ui/SkeletonList.vue";
 import StatCard from "@/components/ui/StatCard.vue";
+import SelectMenu from "@/components/ui/SelectMenu.vue";
+import CalendarGrid from "@/components/appointments/CalendarGrid.vue";
 
 const auth = useAuthStore();
 const appointments = ref<Appointment[]>([]);
 const staffList = ref<Staff[]>([]);
 const services = ref<Service[]>([]);
+const workingHours = ref<WorkingHours[]>([]);
 const loading = ref(true);
 const showForm = ref(false);
 const error = ref("");
+const viewMode = ref<"list" | "calendar">("calendar");
+const selectedAppointment = ref<Appointment | null>(null);
 
 const selectedDate = ref(todayLocalDateString());
 const staffFilter = ref("");
@@ -95,6 +100,28 @@ const sortedAppointments = computed(() =>
   [...appointments.value].sort((a, b) => a.startTime.localeCompare(b.startTime)),
 );
 
+const calendarStaffColumns = computed(() => {
+  const active = staffList.value.filter((s) => s.active);
+  return staffFilter.value ? active.filter((s) => s.id === staffFilter.value) : active;
+});
+
+const staffFilterOptions = computed(() => [
+  { label: "Tüm personel", value: "" },
+  ...staffList.value.map((s) => ({ label: s.name, value: s.id })),
+]);
+
+watch(staffFilter, fetchAppointments);
+
+const dayHourRange = computed(() => {
+  const dow = parseLocalDate(selectedDate.value).getDay();
+  const matches = workingHours.value.filter((h) => h.staffId === null && h.dayOfWeek === dow);
+  if (matches.length === 0) return { start: 8, end: 20 };
+  const start = Math.min(...matches.map((h) => Number(h.startTime.split(":")[0])));
+  const endRaw = Math.max(...matches.map((h) => Number(h.endTime.split(":")[0]) + (h.endTime.split(":")[1] !== "00" ? 1 : 0)));
+  const end = Math.max(endRaw, start + 1);
+  return { start, end };
+});
+
 const stats = computed(() => {
   const list = appointments.value;
   const confirmed = list.filter((a) => a.status === "CONFIRMED").length;
@@ -146,9 +173,38 @@ function goToday() {
 }
 
 async function fetchStaffAndServices() {
-  const [staffRes, servicesRes] = await Promise.all([api.get<Staff[]>("/staff"), api.get<Service[]>("/services")]);
+  const [staffRes, servicesRes, hoursRes] = await Promise.all([
+    api.get<Staff[]>("/staff"),
+    api.get<Service[]>("/services"),
+    api.get<WorkingHours[]>("/business/working-hours"),
+  ]);
   staffList.value = staffRes.data;
   services.value = servicesRes.data;
+  workingHours.value = hoursRes.data;
+}
+
+function handleCreateSlot(payload: { staffId: string; time: string }) {
+  selectedAppointment.value = null;
+  showForm.value = true;
+  form.staffId = payload.staffId;
+  form.time = payload.time;
+}
+
+function handleSelectAppointment(appointment: Appointment) {
+  showForm.value = false;
+  selectedAppointment.value = appointment;
+}
+
+async function updateSelectedStatus(status: AppointmentStatus) {
+  if (!selectedAppointment.value) return;
+  await updateStatus(selectedAppointment.value, status);
+  selectedAppointment.value = appointments.value.find((a) => a.id === selectedAppointment.value?.id) ?? null;
+}
+
+async function removeSelected() {
+  if (!selectedAppointment.value) return;
+  await remove(selectedAppointment.value);
+  selectedAppointment.value = null;
 }
 
 async function searchCustomers() {
@@ -208,14 +264,25 @@ onMounted(async () => {
 <template>
   <div>
     <PageHeader title="Randevular" :subtitle="`${headerLabel} için günlük akış`">
-      <select
-        v-model="staffFilter"
-        class="rounded-lg border border-gray-300 bg-white px-3.5 py-2.5 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-gold-400/60 focus:border-gold-400 transition-shadow"
-        @change="fetchAppointments"
-      >
-        <option value="">Tüm personel</option>
-        <option v-for="staff in staffList" :key="staff.id" :value="staff.id">{{ staff.name }}</option>
-      </select>
+      <div class="inline-flex rounded-lg border border-gray-200 bg-white p-1">
+        <button
+          type="button"
+          class="inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors"
+          :class="viewMode === 'calendar' ? 'bg-gold-50 text-gold-800' : 'text-gray-500 hover:text-gray-800'"
+          @click="viewMode = 'calendar'"
+        >
+          <Icon name="calendar" :size="14" /> Takvim
+        </button>
+        <button
+          type="button"
+          class="inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors"
+          :class="viewMode === 'list' ? 'bg-gold-50 text-gold-800' : 'text-gray-500 hover:text-gray-800'"
+          @click="viewMode = 'list'"
+        >
+          <Icon name="inbox" :size="14" /> Liste
+        </button>
+      </div>
+      <SelectMenu v-model="staffFilter" :options="staffFilterOptions" />
       <button
         class="inline-flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-gold-500 to-gold-600 text-white text-sm font-semibold px-4 py-2.5 shadow-glow hover:shadow-glow-lg hover:-translate-y-0.5 active:translate-y-0 transition-all"
         @click="showForm = !showForm"
@@ -277,6 +344,20 @@ onMounted(async () => {
       enter-to-class="opacity-100 translate-y-0"
     >
       <form v-if="showForm" class="bg-white border border-gray-200 rounded-2xl p-6 mb-6 space-y-5 shadow-soft" @submit.prevent="handleSubmit">
+        <div class="flex items-center justify-between -mt-1 -mb-1">
+          <h2 class="text-sm font-semibold text-gray-900 flex items-center gap-2">
+            <Icon name="plus" :size="15" class="text-gold-600" /> Yeni randevu
+          </h2>
+          <button
+            type="button"
+            class="text-gray-400 hover:text-gray-600 p-1.5 rounded-md hover:bg-gray-100 transition-colors"
+            title="Kapat"
+            @click="resetForm"
+          >
+            <Icon name="x" :size="18" />
+          </button>
+        </div>
+
         <div class="grid gap-4 sm:grid-cols-2">
           <div>
             <label class="block text-sm font-medium text-gray-700 mb-1.5">Personel</label>
@@ -361,6 +442,17 @@ onMounted(async () => {
 
     <SkeletonList v-if="loading" :rows="4" />
 
+    <CalendarGrid
+      v-else-if="viewMode === 'calendar'"
+      :date="selectedDate"
+      :staff-columns="calendarStaffColumns"
+      :appointments="sortedAppointments"
+      :start-hour="dayHourRange.start"
+      :end-hour="dayHourRange.end"
+      @create-slot="handleCreateSlot"
+      @select-appointment="handleSelectAppointment"
+    />
+
     <EmptyState v-else-if="sortedAppointments.length === 0" icon="calendar" title="Bu tarihte randevu yok" description="Seçtiğiniz gün için henüz bir randevu bulunmuyor.">
       <template #action>
         <button class="text-sm font-semibold text-gold-700 hover:text-gold-800" @click="showForm = true">+ Randevu oluştur</button>
@@ -404,5 +496,62 @@ onMounted(async () => {
         </div>
       </div>
     </div>
+
+    <Transition
+      enter-active-class="transition-opacity duration-150"
+      enter-from-class="opacity-0"
+      enter-to-class="opacity-100"
+      leave-active-class="transition-opacity duration-100"
+      leave-from-class="opacity-100"
+      leave-to-class="opacity-0"
+    >
+      <div
+        v-if="selectedAppointment"
+        class="fixed inset-0 z-50 flex items-center justify-center bg-gray-900/30 backdrop-blur-sm px-4"
+        @click.self="selectedAppointment = null"
+      >
+        <div class="w-full max-w-sm bg-white rounded-2xl shadow-card border border-gray-200 p-6 animate-fade-in">
+          <div class="flex items-start justify-between mb-4">
+            <div>
+              <p class="font-display text-lg font-semibold text-gray-900">{{ selectedAppointment.service?.name }}</p>
+              <p class="text-sm text-gray-500">{{ selectedAppointment.staff?.name }} · {{ formatTime(selectedAppointment.startTime) }}</p>
+            </div>
+            <button type="button" class="text-gray-400 hover:text-gray-600 p-1 rounded-md hover:bg-gray-100" @click="selectedAppointment = null">
+              <Icon name="x" :size="18" />
+            </button>
+          </div>
+
+          <div class="rounded-lg bg-gray-50 border border-gray-100 px-3.5 py-3 mb-4">
+            <p class="text-sm font-medium text-gray-900">{{ selectedAppointment.customer?.name }}</p>
+            <p class="text-xs text-gray-500">{{ selectedAppointment.customer?.phone }}</p>
+            <p v-if="selectedAppointment.notes" class="text-xs text-gray-500 mt-1.5">{{ selectedAppointment.notes }}</p>
+            <span
+              v-if="selectedAppointment.customerPackageId"
+              class="inline-flex items-center gap-1 mt-2 text-[11px] font-semibold text-gold-700 bg-gold-50 ring-1 ring-gold-200 px-2 py-0.5 rounded-full"
+            >
+              <Icon name="award" :size="11" /> Paket ile
+            </span>
+          </div>
+
+          <label class="block text-sm font-medium text-gray-700 mb-1.5">Durum</label>
+          <select
+            :value="selectedAppointment.status"
+            class="w-full rounded-lg border border-gray-300 bg-white text-gray-900 px-3.5 py-2.5 text-sm mb-4 focus:outline-none focus:ring-2 focus:ring-gold-400/60"
+            @change="updateSelectedStatus(($event.target as HTMLSelectElement).value as AppointmentStatus)"
+          >
+            <option v-for="(label, value) in statusLabels" :key="value" :value="value">{{ label }}</option>
+          </select>
+
+          <button
+            v-if="auth.isOwner"
+            type="button"
+            class="w-full inline-flex items-center justify-center gap-1.5 text-sm font-medium text-rose-600 hover:text-rose-700 hover:bg-rose-50 rounded-lg py-2 transition-colors"
+            @click="removeSelected"
+          >
+            <Icon name="trash" :size="14" /> Randevuyu sil
+          </button>
+        </div>
+      </div>
+    </Transition>
   </div>
 </template>

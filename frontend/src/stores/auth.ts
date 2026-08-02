@@ -42,6 +42,12 @@ export const useAuthStore = defineStore("auth", () => {
     persist(data);
   }
 
+  async function updateProfile(payload: { name: string; email?: string; currentPassword?: string }) {
+    const { data } = await api.patch<AuthUser>("/auth/me", payload);
+    user.value = data;
+    localStorage.setItem("ustam_user", JSON.stringify(data));
+  }
+
   function logout() {
     token.value = null;
     user.value = null;
@@ -51,5 +57,5 @@ export const useAuthStore = defineStore("auth", () => {
     localStorage.removeItem("ustam_business");
   }
 
-  return { token, user, business, isAuthenticated, isOwner, login, register, logout };
+  return { token, user, business, isAuthenticated, isOwner, login, register, updateProfile, logout };
 });

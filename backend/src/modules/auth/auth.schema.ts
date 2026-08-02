@@ -16,3 +16,11 @@ export const loginSchema = z.object({
 });
 
 export type LoginInput = z.infer<typeof loginSchema>;
+
+export const updateMeSchema = z.object({
+  name: z.string().trim().min(2, "Ad soyad en az 2 karakter olmalı."),
+  email: z.string().trim().toLowerCase().email("Geçerli bir e-posta girin.").optional(),
+  currentPassword: z.string().optional(),
+});
+
+export type UpdateMeInput = z.infer<typeof updateMeSchema>;

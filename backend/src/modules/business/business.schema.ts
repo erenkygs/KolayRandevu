@@ -5,6 +5,13 @@ export const updateBusinessSchema = z.object({
   phone: z.string().trim().optional(),
   address: z.string().trim().optional(),
   timezone: z.string().trim().optional(),
+  slug: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .min(3, "Adres en az 3 karakter olmalı.")
+    .regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "Adres sadece küçük harf, rakam ve tire (-) içerebilir.")
+    .optional(),
 });
 
 export type UpdateBusinessInput = z.infer<typeof updateBusinessSchema>;

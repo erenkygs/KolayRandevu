@@ -8,8 +8,16 @@ export async function businessRoutes(app: FastifyInstance) {
     return app.prisma.business.findUniqueOrThrow({ where: { id: request.user.businessId } });
   });
 
-  app.patch("/", { preHandler: [app.requireRole(["OWNER"])] }, async (request) => {
+  app.patch("/", { preHandler: [app.requireRole(["OWNER"])] }, async (request, reply) => {
     const input = updateBusinessSchema.parse(request.body);
+
+    if (input.slug) {
+      const existing = await app.prisma.business.findUnique({ where: { slug: input.slug } });
+      if (existing && existing.id !== request.user.businessId) {
+        return reply.conflict("Bu adres zaten kullanılıyor.");
+      }
+    }
+
     return app.prisma.business.update({
       where: { id: request.user.businessId },
       data: input,

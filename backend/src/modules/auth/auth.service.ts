@@ -1,7 +1,7 @@
 import bcrypt from "bcryptjs";
 import { FastifyInstance } from "fastify";
 import { slugify } from "../../utils/slug";
-import { RegisterInput, LoginInput } from "./auth.schema";
+import { RegisterInput, LoginInput, UpdateMeInput } from "./auth.schema";
 
 const SALT_ROUNDS = 10;
 
@@ -68,6 +68,29 @@ export class AuthService {
     const user = await this.prisma.user.findUniqueOrThrow({ where: { id: userId } });
     const business = await this.prisma.business.findUniqueOrThrow({ where: { id: user.businessId } });
     return { user: this.toPublicUser(user), business };
+  }
+
+  async updateMe(userId: string, input: UpdateMeInput) {
+    const user = await this.prisma.user.findUniqueOrThrow({ where: { id: userId } });
+    const data: { name: string; email?: string } = { name: input.name };
+
+    if (input.email && input.email !== user.email) {
+      if (!input.currentPassword) {
+        throw this.app.httpErrors.badRequest("E-posta değiştirmek için mevcut şifrenizi girin.");
+      }
+      const valid = await bcrypt.compare(input.currentPassword, user.passwordHash);
+      if (!valid) {
+        throw this.app.httpErrors.unauthorized("Şifreniz hatalı.");
+      }
+      const existing = await this.prisma.user.findUnique({ where: { email: input.email } });
+      if (existing && existing.id !== userId) {
+        throw this.app.httpErrors.conflict("Bu e-posta adresi zaten kullanılıyor.");
+      }
+      data.email = input.email;
+    }
+
+    const updated = await this.prisma.user.update({ where: { id: userId }, data });
+    return this.toPublicUser(updated);
   }
 
   private async generateUniqueSlug(base: string): Promise<string> {

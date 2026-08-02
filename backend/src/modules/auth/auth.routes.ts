@@ -1,5 +1,5 @@
 import { FastifyInstance } from "fastify";
-import { registerSchema, loginSchema } from "./auth.schema";
+import { registerSchema, loginSchema, updateMeSchema } from "./auth.schema";
 import { AuthService } from "./auth.service";
 
 export async function authRoutes(app: FastifyInstance) {
@@ -19,5 +19,10 @@ export async function authRoutes(app: FastifyInstance) {
 
   app.get("/me", { preHandler: [app.authenticate] }, async (request) => {
     return authService.me(request.user.sub);
+  });
+
+  app.patch("/me", { preHandler: [app.authenticate] }, async (request) => {
+    const input = updateMeSchema.parse(request.body);
+    return authService.updateMe(request.user.sub, input);
   });
 }
